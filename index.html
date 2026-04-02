@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TON.EXE — UNLOCK ME</title>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        :root {
+            --green:  #00ff41;
+            --amber:  #ffb000;
+            --cyan:   #00e5ff;
+            --pink:   #ff006e;
+            --purple: #7b2fff;
+            --bg:     #07070f;
+        }
+
+        body {
+            background: var(--bg);
+            font-family: 'Press Start 2P', monospace;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+        }
+
+        /* CRT scanlines */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background: repeating-linear-gradient(
+                0deg,
+                transparent 0px,
+                transparent 3px,
+                rgba(0,0,0,0.12) 3px,
+                rgba(0,0,0,0.12) 4px
+            );
+            pointer-events: none;
+            z-index: 9999;
+        }
+
+        /* CRT vignette */
+        body::after {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,0.75) 100%);
+            pointer-events: none;
+            z-index: 9998;
+        }
+
+        /* ===== STARS ===== */
+        .pixel-stars { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+        .star {
+            position: absolute;
+            width: 2px; height: 2px;
+            background: #fff;
+            animation: twinkle var(--dur) ease-in-out infinite var(--delay);
+        }
+        @keyframes twinkle {
+            0%, 100% { opacity: 0.1; }
+            50% { opacity: 0.7; }
+        }
+
+        /* ===== BOOT SCREEN ===== */
+        #boot {
+            position: fixed;
+            inset: 0;
+            background: #000;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            padding: clamp(24px, 5vw, 60px);
+            z-index: 100;
+            transition: opacity 0.6s;
+        }
+        #boot.fade-out { opacity: 0; pointer-events: none; }
+
+        .boot-line {
+            color: var(--green);
+            font-size: clamp(7px, 1.1vw, 12px);
+            line-height: 2.6;
+            opacity: 0;
+            white-space: nowrap;
+            overflow: hidden;
+        }
+        .boot-line.show { opacity: 1; }
+        .boot-line.ok::after  { content: ' [OK]';  color: var(--green); }
+        .boot-line.err::after { content: ' [ERR]'; color: #ff4444; }
+
+        #press-key {
+            margin-top: 28px;
+            color: var(--amber);
+            font-size: clamp(7px, 1vw, 11px);
+            opacity: 0;
+            animation: blink 1s step-end infinite;
+        }
+        @keyframes blink { 50% { opacity: 0; } 0%, 100% { opacity: 1; } }
+
+        /* ===== ROOM ===== */
+        #room {
+            position: fixed;
+            inset: 0;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 1s;
+        }
+        #room.visible { opacity: 1; pointer-events: all; }
+
+        .room-bg {
+            width: 100%; height: 100%;
+            background: linear-gradient(to bottom, #110820 0%, #110820 62%, #080510 62%, #080510 100%);
+            position: relative;
+            overflow: hidden;
+        }
+
+        /* Wall grid texture */
+        .room-bg::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0; height: 62%;
+            background:
+                repeating-linear-gradient(90deg, rgba(255,255,255,0.015) 0px, rgba(255,255,255,0.015) 1px, transparent 1px, transparent 48px),
+                repeating-linear-gradient(0deg,  rgba(255,255,255,0.015) 0px, rgba(255,255,255,0.015) 1px, transparent 1px, transparent 48px);
+        }
+
+        /* Floor neon line */
+        .floor-line {
+            position: absolute;
+            top: 62%; left: 0; right: 0;
+            height: 3px;
+            background: linear-gradient(90deg, transparent 0%, var(--purple) 20%, var(--cyan) 50%, var(--purple) 80%, transparent 100%);
+            box-shadow: 0 0 16px var(--cyan), 0 0 32px var(--purple);
+        }
+
+        /* Floor perspective lines */
+        .floor-line-2, .floor-line-3 {
+            position: absolute;
+            left: 0; right: 0;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(123,47,255,0.2), transparent);
+        }
+        .floor-line-2 { top: 72%; }
+        .floor-line-3 { top: 82%; }
+
+        /* ===== HUD ===== */
+        .hud {
+            position: fixed;
+            top: 18px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            z-index: 50;
+        }
+        .hud-label {
+            color: rgba(255,255,255,0.25);
+            font-size: clamp(5px, 0.65vw, 7px);
+            margin-right: 4px;
+        }
+        .hud-dot {
+            width: 12px; height: 12px;
+            border: 2px solid rgba(0,255,65,0.4);
+            background: transparent;
+            transition: background 0.3s, border-color 0.3s, box-shadow 0.3s;
+        }
+        .hud-dot.found {
+            background: var(--green);
+            border-color: var(--green);
+            box-shadow: 0 0 8px var(--green);
+        }
+
+        /* ===== OBJECTS ===== */
+        .object {
+            position: absolute;
+            cursor: pointer;
+            transition: transform 0.2s, filter 0.2s;
+            user-select: none;
+            text-align: center;
+        }
+        .object:hover { transform: translateY(-6px) scale(1.08); }
+        .object.found {
+            filter: brightness(0.35) grayscale(1);
+            cursor: default;
+            pointer-events: none;
+        }
+        .object .sprite {
+            font-size: clamp(36px, 5.5vw, 68px);
+            display: block;
+            line-height: 1;
+            filter: drop-shadow(0 0 8px currentColor);
+        }
+        .object:hover .sprite { filter: drop-shadow(0 0 18px currentColor) brightness(1.2); }
+        .object .label {
+            font-size: clamp(5px, 0.65vw, 7px);
+            color: var(--cyan);
+            margin-top: 8px;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+        .object:hover .label { opacity: 1; }
+
+        /* Object positions */
+        #obj-tv       { top: 18%; left: 7%;  color: var(--amber); }
+        #obj-arcade   { top: 12%; right: 10%; color: var(--cyan); }
+        #obj-art      { top: 20%; left: 50%; transform: translateX(-50%); color: var(--purple); }
+        #obj-synth    { bottom: 16%; left: 12%; color: var(--pink); }
+        #obj-computer { bottom: 14%; right: 14%; color: var(--green); }
+        #obj-door {
+            bottom: 8%;
+            left: 50%;
+            transform: translateX(-50%);
+            color: var(--amber);
+            opacity: 0.2;
+            pointer-events: none;
+            transition: opacity 0.8s, filter 0.3s;
+        }
+        #obj-door.unlocked {
+            opacity: 1;
+            pointer-events: all;
+            animation: pulse-door 2.5s ease-in-out infinite;
+        }
+        @keyframes pulse-door {
+            0%, 100% { filter: drop-shadow(0 0 6px var(--amber)); }
+            50%       { filter: drop-shadow(0 0 28px var(--amber)) drop-shadow(0 0 56px rgba(255,176,0,0.5)); }
+        }
+
+        .room-hint {
+            position: fixed;
+            bottom: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: clamp(5px, 0.7vw, 8px);
+            color: rgba(255,255,255,0.22);
+            white-space: nowrap;
+            z-index: 10;
+        }
+
+        /* ===== MODAL ===== */
+        #modal {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.82);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 200;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s;
+        }
+        #modal.open { opacity: 1; pointer-events: all; }
+
+        .modal-box {
+            background: #0c0c18;
+            border: 2px solid var(--cyan);
+            box-shadow:
+                0 0 0 1px var(--purple),
+                0 0 50px rgba(0,229,255,0.2),
+                inset 0 0 60px rgba(0,0,0,0.4);
+            padding: clamp(24px, 4.5vw, 52px);
+            max-width: min(520px, 88vw);
+            width: 100%;
+            position: relative;
+        }
+
+        .modal-close {
+            position: absolute;
+            top: 12px; right: 14px;
+            color: rgba(255,255,255,0.4);
+            cursor: pointer;
+            font-size: clamp(7px, 1vw, 10px);
+            background: none;
+            border: none;
+            font-family: inherit;
+            transition: color 0.2s;
+        }
+        .modal-close:hover { color: var(--pink); }
+
+        .modal-icon {
+            font-size: clamp(36px, 7vw, 72px);
+            display: block;
+            text-align: center;
+            margin-bottom: 20px;
+            animation: float 3s ease-in-out infinite;
+        }
+        @keyframes float {
+            0%, 100% { transform: translateY(0); }
+            50%       { transform: translateY(-10px); }
+        }
+
+        .modal-skill {
+            font-size: clamp(9px, 1.6vw, 16px);
+            text-align: center;
+            margin-bottom: 18px;
+        }
+
+        .modal-desc {
+            color: rgba(255,255,255,0.75);
+            font-size: clamp(6px, 0.9vw, 10px);
+            line-height: 2.4;
+            text-align: center;
+        }
+
+        .modal-unlocked {
+            margin-top: 22px;
+            text-align: center;
+            font-size: clamp(6px, 0.8vw, 9px);
+            color: var(--green);
+            animation: blink 0.8s step-end infinite;
+            min-height: 1.5em;
+        }
+
+        /* ===== CONTACT CARD ===== */
+        #contact {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.94);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 300;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.6s;
+        }
+        #contact.open { opacity: 1; pointer-events: all; }
+
+        .contact-box {
+            background: #0c0c18;
+            border: 2px solid var(--amber);
+            box-shadow: 0 0 70px rgba(255,176,0,0.35);
+            padding: clamp(28px, 5vw, 64px);
+            max-width: min(580px, 88vw);
+            width: 100%;
+            text-align: center;
+        }
+
+        .contact-congrats {
+            color: var(--amber);
+            font-size: clamp(9px, 1.8vw, 18px);
+            margin-bottom: 6px;
+            text-shadow: 0 0 24px var(--amber);
+        }
+        .contact-sub {
+            color: rgba(255,255,255,0.3);
+            font-size: clamp(5px, 0.7vw, 8px);
+            margin-bottom: 36px;
+        }
+        .contact-name {
+            color: #fff;
+            font-size: clamp(14px, 2.8vw, 30px);
+            margin-bottom: 12px;
+            text-shadow: 0 0 30px var(--cyan);
+        }
+        .contact-tagline {
+            color: var(--cyan);
+            font-size: clamp(6px, 0.85vw, 10px);
+            line-height: 2.4;
+            margin-bottom: 36px;
+        }
+        .contact-links {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+        .contact-link {
+            color: #000;
+            background: var(--green);
+            padding: 10px 18px;
+            font-family: inherit;
+            font-size: clamp(5px, 0.75vw, 8px);
+            border: none;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-block;
+            transition: background 0.15s, transform 0.1s;
+        }
+        .contact-link:hover { background: var(--amber); transform: translateY(-2px); }
+        .contact-link.alt   { background: var(--purple); color: #fff; }
+        .contact-link.alt:hover { background: var(--pink); }
+
+        /* Confetti */
+        .confetti {
+            position: fixed;
+            width: 6px; height: 6px;
+            border-radius: 1px;
+            animation: fall linear forwards;
+            z-index: 290;
+            pointer-events: none;
+        }
+        @keyframes fall {
+            from { transform: translateY(-10px) rotate(0deg); opacity: 1; }
+            to   { transform: translateY(105vh) rotate(720deg); opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="pixel-stars" id="stars"></div>
+
+<!-- ===== BOOT ===== -->
+<div id="boot">
+    <div id="boot-lines"></div>
+    <div id="press-key">▶ PRESS ANY KEY TO ENTER</div>
+</div>
+
+<!-- ===== ROOM ===== -->
+<div id="room">
+    <div class="room-bg">
+        <div class="floor-line"></div>
+        <div class="floor-line-2"></div>
+        <div class="floor-line-3"></div>
+
+        <div class="hud" id="hud">
+            <span class="hud-label">SECRETS</span>
+        </div>
+
+        <div class="object" id="obj-tv" data-idx="0">
+            <span class="sprite">📺</span>
+            <div class="label">INVESTIGATE</div>
+        </div>
+
+        <div class="object" id="obj-arcade" data-idx="1">
+            <span class="sprite">🕹️</span>
+            <div class="label">INVESTIGATE</div>
+        </div>
+
+        <div class="object" id="obj-art" data-idx="2">
+            <span class="sprite">🎨</span>
+            <div class="label">INVESTIGATE</div>
+        </div>
+
+        <div class="object" id="obj-synth" data-idx="3">
+            <span class="sprite">🎹</span>
+            <div class="label">INVESTIGATE</div>
+        </div>
+
+        <div class="object" id="obj-computer" data-idx="4">
+            <span class="sprite">💾</span>
+            <div class="label">INVESTIGATE</div>
+        </div>
+
+        <div class="object" id="obj-door">
+            <span class="sprite">🚪</span>
+            <div class="label">EXIT</div>
+        </div>
+
+        <div class="room-hint" id="room-hint">↑ CLICK THE OBJECTS — FIND ALL 5 SECRETS TO UNLOCK THE EXIT ↑</div>
+    </div>
+</div>
+
+<!-- ===== MODAL ===== -->
+<div id="modal">
+    <div class="modal-box">
+        <button class="modal-close" id="modal-close">✕ CLOSE</button>
+        <span class="modal-icon"  id="modal-icon"></span>
+        <div class="modal-skill"  id="modal-skill"></div>
+        <div class="modal-desc"   id="modal-desc"></div>
+        <div class="modal-unlocked" id="modal-unlocked"></div>
+    </div>
+</div>
+
+<!-- ===== CONTACT ===== -->
+<div id="contact">
+    <div class="contact-box">
+        <div class="contact-congrats">✦ YOU FOUND ME ✦</div>
+        <div class="contact-sub">LEVEL COMPLETE — ALL SECRETS UNLOCKED</div>
+        <div class="contact-name">TON VAN RIJSWIJK</div>
+        <div class="contact-tagline">
+            ANIMATION · VIDEO · INTERACTION · EXPERIENCE<br>
+            MUSIC · INNOVATION · AI · PLAY
+        </div>
+        <div class="contact-links">
+            <a class="contact-link" href="mailto:ton@example.com">✉ EMAIL</a>
+            <a class="contact-link" href="#" target="_blank">💼 LINKEDIN</a>
+            <a class="contact-link" href="#" target="_blank">📷 INSTAGRAM</a>
+            <a class="contact-link" href="#" target="_blank">▶ SHOWREEL</a>
+            <button class="contact-link alt" onclick="restartGame()">↺ PLAY AGAIN</button>
+        </div>
+    </div>
+</div>
+
+<script>
+// ── DATA ──────────────────────────────────────────────────────────────────
+const SKILLS = [
+    {
+        el:    'obj-tv',
+        icon:  '📺',
+        skill: 'VIDEO & ANIMATIE',
+        color: '#ffb000',
+        desc:  'Motion is my mother tongue. From first sketch to final cut — I craft moving images that breathe, feel, and stick. Commercials, art films, and digital experiences that leave a mark.'
+    },
+    {
+        el:    'obj-arcade',
+        icon:  '🕹️',
+        skill: 'INTERACTIE & EXPERIENCE',
+        color: '#00e5ff',
+        desc:  'Play is serious business. I design interactive experiences that engage, surprise, and stay with people. The best interface feels like a game. I grew up knowing this.'
+    },
+    {
+        el:    'obj-art',
+        icon:  '🎨',
+        skill: 'ARTISTIEK & ECLECTISCH',
+        color: '#c084fc',
+        desc:  'Born in \'78. Raised on Kubrick, comics, C64 demos, and MTV. Pop culture is the water I swim in — a restless curiosity that crosses every medium and refuses to pick just one lane.'
+    },
+    {
+        el:    'obj-synth',
+        icon:  '🎹',
+        skill: 'MUZIEK & GELUID',
+        color: '#ff006e',
+        desc:  'Sound is the invisible half of every experience. I compose, produce, and layer — turning timelines into emotion. From analogue warmth to algorithmic texture.'
+    },
+    {
+        el:    'obj-computer',
+        icon:  '💾',
+        skill: 'INNOVATIE & AI',
+        color: '#00ff41',
+        desc:  'Using AI as a creative co-pilot, not a shortcut. Generating, experimenting, breaking things on purpose. Technology in service of ideas that actually mean something.'
+    }
+];
+
+// ── STATE ─────────────────────────────────────────────────────────────────
+const found = new Set();
+const TOTAL = SKILLS.length;
+
+// ── STARS ─────────────────────────────────────────────────────────────────
+(function initStars() {
+    const c = document.getElementById('stars');
+    for (let i = 0; i < 70; i++) {
+        const s = document.createElement('div');
+        s.className = 'star';
+        s.style.cssText = `left:${Math.random()*100}%;top:${Math.random()*58}%;--dur:${2+Math.random()*4}s;--delay:${-Math.random()*4}s;`;
+        c.appendChild(s);
+    }
+})();
+
+// ── HUD ───────────────────────────────────────────────────────────────────
+(function initHUD() {
+    const hud = document.getElementById('hud');
+    for (let i = 0; i < TOTAL; i++) {
+        const d = document.createElement('div');
+        d.className = 'hud-dot';
+        d.id = `dot-${i}`;
+        hud.appendChild(d);
+    }
+})();
+
+// ── BOOT ──────────────────────────────────────────────────────────────────
+const LINES = [
+    { t: 'TON.EXE  ©1978',        c: '' },
+    { t: '────────────────────────────────', c: '' },
+    { t: 'INITIALIZING VIDEO MODULE',       c: 'ok' },
+    { t: 'LOADING ANIMATION ENGINE',        c: 'ok' },
+    { t: 'MOUNTING MUSIC SEQUENCER',        c: 'ok' },
+    { t: 'ACTIVATING INTERACTION LAYER',    c: 'ok' },
+    { t: 'BOOTING AI CREATIVE CORE',        c: 'ok' },
+    { t: 'CALIBRATING PLAYFULNESS INDEX',   c: 'ok' },
+    { t: 'CHECKING ECLECTIC SENSIBILITY',   c: 'ok' },
+    { t: '────────────────────────────────', c: '' },
+    { t: 'ALL SYSTEMS NOMINAL',             c: '' },
+    { t: 'FIND THE SECRETS.',               c: '' },
+    { t: 'FIND THE HUMAN.',                 c: '' },
+];
+
+async function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function runBoot() {
+    const container = document.getElementById('boot-lines');
+    for (const line of LINES) {
+        const el = document.createElement('div');
+        el.className = `boot-line ${line.c}`;
+        el.textContent = '> ' + line.t;
+        container.appendChild(el);
+        await sleep(8);
+        el.classList.add('show');
+        await sleep(line.c === 'ok' ? 110 : 65);
+    }
+    await sleep(280);
+    const pk = document.getElementById('press-key');
+    pk.style.opacity = '1';
+
+    const go = () => {
+        pk.style.opacity = '0';
+        document.getElementById('boot').classList.add('fade-out');
+        setTimeout(() => {
+            document.getElementById('boot').style.display = 'none';
+            document.getElementById('room').classList.add('visible');
+        }, 700);
+        document.removeEventListener('keydown', go);
+        document.removeEventListener('click', go);
+    };
+    document.addEventListener('keydown', go);
+    setTimeout(() => document.addEventListener('click', go), 120);
+}
+
+// ── OBJECTS ───────────────────────────────────────────────────────────────
+SKILLS.forEach((skill, idx) => {
+    document.getElementById(skill.el).addEventListener('click', () => openModal(idx));
+});
+document.getElementById('obj-door').addEventListener('click', openContact);
+
+function openModal(idx) {
+    const s = SKILLS[idx];
+    document.getElementById('modal-icon').textContent  = s.icon;
+    document.getElementById('modal-skill').textContent = s.skill;
+    document.getElementById('modal-skill').style.color = s.color;
+    document.getElementById('modal-skill').style.textShadow = `0 0 20px ${s.color}`;
+    document.getElementById('modal-desc').textContent  = s.desc;
+
+    const unEl = document.getElementById('modal-unlocked');
+    if (!found.has(idx)) {
+        found.add(idx);
+        document.getElementById(s.el).classList.add('found');
+        document.getElementById(`dot-${idx}`).classList.add('found');
+        unEl.textContent = '★ SECRET UNLOCKED ★';
+        if (found.size === TOTAL) {
+            setTimeout(() => {
+                document.getElementById('obj-door').classList.add('unlocked');
+                document.getElementById('room-hint').textContent = '★ ALL SECRETS FOUND — THE EXIT IS OPEN ★';
+            }, 400);
+        }
+    } else {
+        unEl.textContent = '';
+    }
+    document.getElementById('modal').classList.add('open');
+}
+
+document.getElementById('modal-close').addEventListener('click', closeModal);
+document.getElementById('modal').addEventListener('click', e => {
+    if (e.target === document.getElementById('modal')) closeModal();
+});
+function closeModal() { document.getElementById('modal').classList.remove('open'); }
+
+// ── CONTACT ───────────────────────────────────────────────────────────────
+function openContact() {
+    spawnConfetti();
+    document.getElementById('contact').classList.add('open');
+}
+
+function spawnConfetti() {
+    const colors = ['#ffb000','#00e5ff','#ff006e','#00ff41','#c084fc','#fff'];
+    for (let i = 0; i < 40; i++) {
+        const el = document.createElement('div');
+        el.className = 'confetti';
+        el.style.cssText = `
+            left:${Math.random()*100}vw;
+            background:${colors[i % colors.length]};
+            animation-duration:${1.5 + Math.random() * 2.5}s;
+            animation-delay:${Math.random() * 0.6}s;
+        `;
+        document.body.appendChild(el);
+        setTimeout(() => el.remove(), 5000);
+    }
+}
+
+function restartGame() {
+    found.clear();
+    document.getElementById('contact').classList.remove('open');
+    SKILLS.forEach((s, i) => {
+        document.getElementById(s.el).classList.remove('found');
+        const d = document.getElementById(`dot-${i}`);
+        if (d) d.classList.remove('found');
+    });
+    const door = document.getElementById('obj-door');
+    door.classList.remove('unlocked');
+    document.getElementById('room-hint').textContent = '↑ CLICK THE OBJECTS — FIND ALL 5 SECRETS TO UNLOCK THE EXIT ↑';
+}
+
+// ── INIT ──────────────────────────────────────────────────────────────────
+runBoot();
+</script>
+</body>
+</html>
